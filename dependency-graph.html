@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenClaw — Interactive Dependency Graph</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --danger: #f85149;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+      overflow: hidden;
+      height: 100vh;
+    }
+
+    /* ─── Header ──────────────────────────────────────────────────────────── */
+    header {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 52px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      gap: 12px;
+      z-index: 100;
+    }
+    header h1 {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+    }
+    header span.badge {
+      background: #21262d;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      font-size: 11px;
+      padding: 2px 8px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    header .spacer { flex: 1; }
+
+    /* Search */
+    .search-wrap {
+      position: relative;
+    }
+    #search {
+      background: #21262d;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      padding: 5px 10px 5px 30px;
+      transition: border-color .15s;
+      width: 200px;
+    }
+    #search:focus { border-color: var(--accent); }
+    .search-icon {
+      position: absolute;
+      left: 9px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      font-size: 13px;
+      pointer-events: none;
+    }
+
+    /* ─── Sidebar ─────────────────────────────────────────────────────────── */
+    #sidebar {
+      position: fixed;
+      top: 52px; left: 0; bottom: 0;
+      width: 220px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      overflow-y: auto;
+      padding: 12px 8px;
+      z-index: 90;
+    }
+    #sidebar h2 {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--muted);
+      padding: 4px 6px 8px;
+    }
+    .filter-btn {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      background: none;
+      border: none;
+      color: var(--text);
+      cursor: pointer;
+      font-size: 12px;
+      padding: 5px 6px;
+      border-radius: 5px;
+      text-align: left;
+      transition: background .1s;
+    }
+    .filter-btn:hover { background: #21262d; }
+    .filter-btn.active { background: #1f2d41; }
+    .dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .filter-btn .count {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .sidebar-section {
+      margin-top: 16px;
+    }
+    .dep-type-toggle {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      padding: 0 2px;
+    }
+    .type-btn {
+      flex: 1;
+      min-width: 60px;
+      background: #21262d;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 11px;
+      padding: 4px 6px;
+      text-align: center;
+      transition: all .15s;
+    }
+    .type-btn.active {
+      background: #1f2d41;
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .stats-box {
+      margin: 8px 2px 0;
+      background: #21262d;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      font-size: 12px;
+    }
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 2px 0;
+      color: var(--muted);
+    }
+    .stat-row span:last-child { color: var(--text); font-weight: 500; }
+
+    /* ─── Canvas ──────────────────────────────────────────────────────────── */
+    #canvas {
+      position: fixed;
+      top: 52px; left: 220px; right: 0; bottom: 0;
+    }
+    svg { width: 100%; height: 100%; }
+
+    /* ─── Links ──────────────────────────────────────────────────────────── */
+    .link {
+      stroke-opacity: 0.35;
+      stroke-width: 1.2;
+      transition: stroke-opacity .2s;
+    }
+
+    /* ─── Nodes ──────────────────────────────────────────────────────────── */
+    .node circle {
+      stroke-width: 1.5;
+      cursor: pointer;
+      transition: filter .2s;
+    }
+    .node:hover circle {
+      filter: brightness(1.3);
+    }
+    .node text {
+      font-size: 10px;
+      fill: var(--text);
+      pointer-events: none;
+      text-anchor: middle;
+      dominant-baseline: hanging;
+    }
+    .node.root-node circle {
+      stroke: #fff;
+      stroke-width: 2.5;
+    }
+    .node.dimmed { opacity: 0.12; }
+    .node.highlighted circle { filter: brightness(1.4) drop-shadow(0 0 6px currentColor); }
+
+    /* ─── Tooltip ─────────────────────────────────────────────────────────── */
+    #tooltip {
+      position: fixed;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      display: none;
+      font-size: 13px;
+      max-width: 280px;
+      padding: 12px 14px;
+      pointer-events: none;
+      z-index: 200;
+      box-shadow: 0 8px 24px #0008;
+    }
+    #tooltip .tt-name {
+      font-weight: 600;
+      font-size: 14px;
+      margin-bottom: 4px;
+      word-break: break-all;
+    }
+    #tooltip .tt-version {
+      color: var(--accent);
+      font-family: monospace;
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+    #tooltip .tt-cat {
+      display: inline-block;
+      border-radius: 4px;
+      font-size: 11px;
+      padding: 2px 8px;
+      margin-bottom: 6px;
+    }
+    #tooltip .tt-type {
+      color: var(--muted);
+      font-size: 11px;
+    }
+    #tooltip .tt-desc {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 6px;
+      line-height: 1.45;
+      border-top: 1px solid var(--border);
+      padding-top: 6px;
+    }
+
+    /* ─── Controls ────────────────────────────────────────────────────────── */
+    .zoom-controls {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 90;
+    }
+    .zoom-controls button {
+      width: 32px; height: 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      cursor: pointer;
+      font-size: 16px;
+      line-height: 1;
+      transition: background .1s;
+    }
+    .zoom-controls button:hover { background: #21262d; }
+
+    /* legend */
+    #legend {
+      position: fixed;
+      bottom: 20px;
+      left: 228px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 11px;
+      color: var(--muted);
+      z-index: 90;
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      max-width: 500px;
+    }
+    .leg-item { display: flex; align-items: center; gap: 5px; }
+    .leg-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  </style>
+</head>
+<body>
+
+<!-- Header -->
+<header>
+  <h1>OpenClaw Dependencies</h1>
+  <span class="badge" id="totalBadge">— packages</span>
+  <div class="spacer"></div>
+  <div class="search-wrap">
+    <span class="search-icon">⌕</span>
+    <input id="search" type="text" placeholder="Search packages…" autocomplete="off" />
+  </div>
+</header>
+
+<!-- Sidebar -->
+<div id="sidebar">
+  <h2>Categories</h2>
+  <div id="category-filters"></div>
+
+  <div class="sidebar-section">
+    <h2>Dep Type</h2>
+    <div class="dep-type-toggle">
+      <button class="type-btn active" data-type="all">All</button>
+      <button class="type-btn active" data-type="prod">Prod</button>
+      <button class="type-btn active" data-type="dev">Dev</button>
+      <button class="type-btn active" data-type="peer">Peer</button>
+    </div>
+  </div>
+
+  <div class="sidebar-section">
+    <div class="stats-box">
+      <div class="stat-row"><span>Packages</span><span id="st-total">—</span></div>
+      <div class="stat-row"><span>Production</span><span id="st-prod">—</span></div>
+      <div class="stat-row"><span>Dev</span><span id="st-dev">—</span></div>
+      <div class="stat-row"><span>Peer</span><span id="st-peer">—</span></div>
+      <div class="stat-row"><span>UI</span><span id="st-ui">—</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- Graph Canvas -->
+<div id="canvas"><svg id="svg"></svg></div>
+
+<!-- Tooltip -->
+<div id="tooltip"></div>
+
+<!-- Zoom controls -->
+<div class="zoom-controls">
+  <button id="zoomIn">+</button>
+  <button id="zoomReset">⊙</button>
+  <button id="zoomOut">−</button>
+</div>
+
+<!-- Legend -->
+<div id="legend"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// DATA
+// ═══════════════════════════════════════════════════════════════════════════
+
+const CATEGORIES = {
+  messaging:  { label: "Messaging",    color: "#58a6ff" },
+  ai:         { label: "AI / LLM",     color: "#bc8cff" },
+  web:        { label: "Web / HTTP",   color: "#3fb950" },
+  ui:         { label: "UI / Frontend",color: "#ffa657" },
+  terminal:   { label: "Terminal / CLI",color: "#79c0ff" },
+  data:       { label: "Data / Schema",color: "#f78166" },
+  media:      { label: "Media",        color: "#d2a8ff" },
+  utilities:  { label: "Utilities",    color: "#56d364" },
+  devtools:   { label: "Dev Tools",    color: "#8b949e" },
+  root:       { label: "Root",         color: "#e3b341" },
+};
+
+// [name, version, category, depType ("prod"|"dev"|"peer"), package ("root"|"ui"), description]
+const RAW_DEPS = [
+  // ── ROOT PRODUCTION ───────────────────────────────────────────────────
+  ["@agentclientprotocol/sdk",        "0.14.1",              "ai",        "prod", "root", "Agent Client Protocol SDK"],
+  ["@aws-sdk/client-bedrock",         "^3.990.0",            "ai",        "prod", "root", "AWS Bedrock AI client"],
+  ["@buape/carbon",                   "0.0.0-beta-20260216", "messaging", "prod", "root", "Discord bot framework"],
+  ["@clack/prompts",                  "^1.0.1",              "terminal",  "prod", "root", "Beautiful CLI prompts"],
+  ["@grammyjs/runner",                "^2.0.3",              "messaging", "prod", "root", "Grammy bot runner"],
+  ["@grammyjs/transformer-throttler","^1.2.1",               "messaging", "prod", "root", "Grammy request throttler"],
+  ["@homebridge/ciao",                "^1.3.5",              "utilities", "prod", "root", "mDNS/DNS-SD service discovery"],
+  ["@larksuiteoapi/node-sdk",         "^1.59.0",             "messaging", "prod", "root", "Lark/Feishu official SDK"],
+  ["@line/bot-sdk",                   "^10.6.0",             "messaging", "prod", "root", "LINE Messaging API SDK"],
+  ["@lydell/node-pty",                "1.2.0-beta.3",        "terminal",  "prod", "root", "Pseudo terminal for Node.js"],
+  ["@mariozechner/pi-agent-core",     "0.52.12",             "ai",        "prod", "root", "Pi agent core library"],
+  ["@mariozechner/pi-ai",             "0.52.12",             "ai",        "prod", "root", "Pi AI integration"],
+  ["@mariozechner/pi-coding-agent",   "0.52.12",             "ai",        "prod", "root", "Pi coding agent"],
+  ["@mariozechner/pi-tui",            "0.52.12",             "terminal",  "prod", "root", "Pi terminal UI"],
+  ["@mozilla/readability",            "^0.6.0",              "web",       "prod", "root", "Web article parser (Readability)"],
+  ["@sinclair/typebox",               "0.34.48",             "data",      "prod", "root", "JSON Schema / TypeScript types"],
+  ["@slack/bolt",                     "^4.6.0",              "messaging", "prod", "root", "Slack app framework"],
+  ["@slack/web-api",                  "^7.14.1",             "messaging", "prod", "root", "Slack Web API client"],
+  ["@whiskeysockets/baileys",         "7.0.0-rc.9",          "messaging", "prod", "root", "WhatsApp Web API library"],
+  ["ajv",                             "^8.18.0",             "data",      "prod", "root", "JSON Schema validator"],
+  ["chalk",                           "^5.6.2",              "terminal",  "prod", "root", "Terminal string styling"],
+  ["chokidar",                        "^5.0.0",              "utilities", "prod", "root", "File system watcher"],
+  ["cli-highlight",                   "^2.1.11",             "terminal",  "prod", "root", "Syntax highlight in terminal"],
+  ["commander",                       "^14.0.3",             "terminal",  "prod", "root", "CLI argument parser"],
+  ["croner",                          "^10.0.1",             "utilities", "prod", "root", "Cron job scheduler"],
+  ["discord-api-types",               "^0.38.39",            "messaging", "prod", "root", "Discord API TypeScript types"],
+  ["dotenv",                          "^17.3.1",             "utilities", "prod", "root", "Load .env environment variables"],
+  ["express",                         "^5.2.1",              "web",       "prod", "root", "HTTP server framework"],
+  ["file-type",                       "^21.3.0",             "media",     "prod", "root", "Detect file MIME type"],
+  ["grammy",                          "^1.40.0",             "messaging", "prod", "root", "Telegram bot framework"],
+  ["https-proxy-agent",               "^7.0.6",              "web",       "prod", "root", "HTTPS through proxy server"],
+  ["jiti",                            "^2.6.1",              "utilities", "prod", "root", "Runtime TypeScript/ESM loader"],
+  ["json5",                           "^2.2.3",              "data",      "prod", "root", "JSON with comments & more"],
+  ["jszip",                           "^3.10.1",             "media",     "prod", "root", "Create/read ZIP files"],
+  ["linkedom",                        "^0.18.12",            "web",       "prod", "root", "Lightweight DOM environment"],
+  ["long",                            "^5.3.2",              "utilities", "prod", "root", "64-bit long integers"],
+  ["markdown-it",                     "^14.1.1",             "utilities", "prod", "root", "Markdown parser"],
+  ["node-edge-tts",                   "^1.2.10",             "media",     "prod", "root", "Edge TTS text-to-speech"],
+  ["osc-progress",                    "^0.3.0",              "terminal",  "prod", "root", "OSC terminal progress bar"],
+  ["pdfjs-dist",                      "^5.4.624",            "media",     "prod", "root", "PDF rendering (Mozilla PDF.js)"],
+  ["playwright-core",                 "1.58.2",              "web",       "prod", "root", "Browser automation (core)"],
+  ["proper-lockfile",                 "^4.1.2",              "utilities", "prod", "root", "File locking utility"],
+  ["qrcode-terminal",                 "^0.12.0",             "terminal",  "prod", "root", "QR code in terminal"],
+  ["sharp",                           "^0.34.5",             "media",     "prod", "root", "High-performance image processing"],
+  ["signal-utils",                    "^0.21.1",             "utilities", "prod", "root", "Reactive signals utility"],
+  ["sqlite-vec",                      "0.1.7-alpha.2",       "data",      "prod", "root", "Vector search for SQLite"],
+  ["tar",                             "7.5.9",               "utilities", "prod", "root", "Tar archive utility"],
+  ["tslog",                           "^4.10.2",             "utilities", "prod", "root", "TypeScript structured logger"],
+  ["undici",                          "^7.22.0",             "web",       "prod", "root", "Fast HTTP/1.1 client (Node.js)"],
+  ["ws",                              "^8.19.0",             "web",       "prod", "root", "WebSocket library"],
+  ["yaml",                            "^2.8.2",              "data",      "prod", "root", "YAML parser & stringifier"],
+  ["zod",                             "^4.3.6",              "data",      "prod", "root", "TypeScript schema validation"],
+
+  // ── ROOT DEV ──────────────────────────────────────────────────────────
+  ["@types/node",                     "^25.2.3",             "devtools",  "dev",  "root", "Node.js TypeScript definitions"],
+  ["@typescript/native-preview",      "7.0.0-dev.20260215",  "devtools",  "dev",  "root", "Native TypeScript compiler preview"],
+  ["oxfmt",                           "0.32.0",              "devtools",  "dev",  "root", "Rust-based code formatter"],
+  ["oxlint",                          "^1.47.0",             "devtools",  "dev",  "root", "Rust-based JavaScript linter"],
+  ["rolldown",                        "1.0.0-rc.4",          "devtools",  "dev",  "root", "Fast Rust-based bundler"],
+  ["tsdown",                          "^0.20.3",             "devtools",  "dev",  "root", "TypeScript library bundler"],
+  ["tsx",                             "^4.21.0",             "devtools",  "dev",  "root", "TypeScript executor for Node.js"],
+  ["typescript",                      "^5.9.3",              "devtools",  "dev",  "root", "TypeScript compiler"],
+  ["vitest",                          "^4.0.18",             "devtools",  "dev",  "root", "Vite-native test runner"],
+
+  // ── ROOT PEER ────────────────────────────────────────────────────────
+  ["@napi-rs/canvas",                 "^0.1.89",             "media",     "peer", "root", "Canvas rendering via Rust/NAPI"],
+  ["node-llama-cpp",                  "3.15.1",              "ai",        "peer", "root", "Run LLMs locally via llama.cpp"],
+
+  // ── UI PRODUCTION ─────────────────────────────────────────────────────
+  ["@noble/ed25519",                  "3.0.0",               "utilities", "prod", "ui",   "Ed25519 signatures (Web Crypto)"],
+  ["dompurify",                       "^3.3.1",              "ui",        "prod", "ui",   "DOM sanitization library"],
+  ["lit",                             "^3.3.2",              "ui",        "prod", "ui",   "Web components library"],
+  ["marked",                          "^17.0.2",             "ui",        "prod", "ui",   "Markdown parser for browser"],
+  ["vite",                            "7.3.1",               "devtools",  "prod", "ui",   "Fast frontend build tool"],
+
+  // ── UI DEV ───────────────────────────────────────────────────────────
+  ["@vitest/browser-playwright",      "4.0.18",              "devtools",  "dev",  "ui",   "Browser testing with Playwright"],
+  ["playwright",                      "^1.58.2",             "web",       "dev",  "ui",   "Browser automation framework"],
+];
+
+// ═══════════════════════════════════════════════════════════════════════════
+// GRAPH CONSTRUCTION
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Virtual root nodes
+const ROOT_NODES = [
+  { id: "openclaw",             label: "openclaw",          category: "root", pkg: "root", depType: "prod", version: "2026.2.16", desc: "Root package" },
+  { id: "openclaw-control-ui",  label: "openclaw-control-ui", category: "root", pkg: "ui", depType: "prod", version: "private", desc: "Control UI package" },
+];
+
+const nodes = [
+  ...ROOT_NODES,
+  ...RAW_DEPS.map(([name, version, category, depType, pkg, desc]) => ({
+    id: name, label: name, category, depType, pkg, version, desc
+  }))
+];
+
+const links = RAW_DEPS.map(([name, , , , pkg]) => ({
+  source: pkg === "ui" ? "openclaw-control-ui" : "openclaw",
+  target: name,
+}));
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════════════════════════
+
+let activeCategories = new Set(Object.keys(CATEGORIES));
+let activeDepTypes = new Set(["prod", "dev", "peer"]);
+let searchQuery = "";
+
+function isVisible(d) {
+  if (d.category === "root") return true;
+  if (!activeCategories.has(d.category)) return false;
+  if (!activeDepTypes.has(d.depType)) return false;
+  if (searchQuery) return d.id.toLowerCase().includes(searchQuery);
+  return true;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SVG / FORCE SIMULATION
+// ═══════════════════════════════════════════════════════════════════════════
+
+const svg = d3.select("#svg");
+const g = svg.append("g");
+
+let width, height;
+function updateDimensions() {
+  const el = document.getElementById("canvas");
+  width = el.clientWidth;
+  height = el.clientHeight;
+}
+updateDimensions();
+
+// Zoom
+const zoom = d3.zoom()
+  .scaleExtent([0.15, 4])
+  .on("zoom", e => g.attr("transform", e.transform));
+svg.call(zoom);
+
+// Links layer
+const linkLayer = g.append("g").attr("class", "links");
+// Nodes layer
+const nodeLayer = g.append("g").attr("class", "nodes");
+
+// Simulation
+const sim = d3.forceSimulation()
+  .force("link", d3.forceLink().id(d => d.id).distance(90).strength(0.4))
+  .force("charge", d3.forceManyBody().strength(-220))
+  .force("center", d3.forceCenter())
+  .force("collision", d3.forceCollide(22))
+  .force("x", d3.forceX(0).strength(0.04))
+  .force("y", d3.forceY(0).strength(0.04))
+  .alphaDecay(0.025);
+
+function radius(d) {
+  if (d.category === "root") return 20;
+  return 9;
+}
+
+// ── Node drag ──────────────────────────────────────────────────────────────
+function drag(sim) {
+  return d3.drag()
+    .on("start", (e, d) => { if (!e.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+    .on("drag",  (e, d) => { d.fx = e.x; d.fy = e.y; })
+    .on("end",   (e, d) => { if (!e.active) sim.alphaTarget(0); d.fx = null; d.fy = null; });
+}
+
+// ── Tooltip ────────────────────────────────────────────────────────────────
+const tooltip = document.getElementById("tooltip");
+function showTooltip(e, d) {
+  const cat = CATEGORIES[d.category];
+  const typeLabel = d.depType === "prod" ? (d.pkg === "ui" ? "UI prod" : "root prod") :
+                    d.depType === "dev"  ? (d.pkg === "ui" ? "UI dev"  : "root dev") : "peer";
+  tooltip.innerHTML = `
+    <div class="tt-name">${d.label}</div>
+    <div class="tt-version">${d.version || ""}</div>
+    <span class="tt-cat" style="background:${cat.color}22;color:${cat.color};border:1px solid ${cat.color}44">${cat.label}</span>
+    <div class="tt-type">${typeLabel}</div>
+    ${d.desc ? `<div class="tt-desc">${d.desc}</div>` : ""}
+  `;
+  tooltip.style.display = "block";
+  moveTooltip(e);
+}
+function moveTooltip(e) {
+  const x = e.clientX + 14, y = e.clientY - 10;
+  const tw = tooltip.offsetWidth, th = tooltip.offsetHeight;
+  tooltip.style.left = (x + tw > window.innerWidth ? x - tw - 28 : x) + "px";
+  tooltip.style.top  = (y + th > window.innerHeight ? y - th : y) + "px";
+}
+function hideTooltip() { tooltip.style.display = "none"; }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// RENDER
+// ═══════════════════════════════════════════════════════════════════════════
+
+let linkSel, nodeSel;
+
+function render() {
+  const visNodes = nodes.filter(isVisible);
+  const visIds = new Set(visNodes.map(d => d.id));
+  const visLinks = links.filter(l => {
+    const src = typeof l.source === "object" ? l.source.id : l.source;
+    const tgt = typeof l.target === "object" ? l.target.id : l.target;
+    return visIds.has(src) && visIds.has(tgt);
+  });
+
+  // ── Links ──
+  linkSel = linkLayer.selectAll(".link")
+    .data(visLinks, d => `${typeof d.source==="object"?d.source.id:d.source}-${typeof d.target==="object"?d.target.id:d.target}`)
+    .join(
+      enter => enter.append("line").attr("class", "link"),
+      update => update,
+      exit => exit.remove()
+    )
+    .attr("stroke", d => {
+      const srcId = typeof d.source==="object" ? d.source.id : d.source;
+      const src = nodes.find(n => n.id === srcId);
+      return src ? CATEGORIES[src.category]?.color ?? "#888" : "#888";
+    });
+
+  // ── Nodes ──
+  nodeSel = nodeLayer.selectAll(".node")
+    .data(visNodes, d => d.id)
+    .join(
+      enter => {
+        const grp = enter.append("g").attr("class", d => `node${d.category==="root"?" root-node":""}`)
+          .call(drag(sim))
+          .on("mouseover", showTooltip)
+          .on("mousemove", moveTooltip)
+          .on("mouseout",  hideTooltip);
+        grp.append("circle");
+        grp.append("text").attr("dy", d => radius(d) + 3);
+        return grp;
+      },
+      update => update,
+      exit => exit.remove()
+    );
+
+  nodeSel.select("circle")
+    .attr("r", radius)
+    .attr("fill", d => CATEGORIES[d.category]?.color ?? "#888")
+    .attr("fill-opacity", d => d.category === "root" ? 1 : 0.75)
+    .attr("stroke", d => CATEGORIES[d.category]?.color ?? "#888");
+
+  nodeSel.select("text")
+    .text(d => d.label.replace(/^@[^/]+\//, ""))
+    .attr("dy", d => radius(d) + 3)
+    .style("display", d => d.category === "root" || radius(d) > 10 ? null : "none");
+
+  // Restart simulation
+  sim.nodes(visNodes);
+  sim.force("link").links(visLinks);
+  sim.force("center").x(0).y(0);
+  sim.alpha(0.8).restart();
+
+  updateStats(visNodes);
+}
+
+sim.on("tick", () => {
+  if (linkSel) linkSel
+    .attr("x1", d => d.source.x).attr("y1", d => d.source.y)
+    .attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+  if (nodeSel) nodeSel
+    .attr("transform", d => `translate(${d.x},${d.y})`);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SIDEBAR — CATEGORY FILTERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+const catCounts = {};
+for (const d of RAW_DEPS) catCounts[d[2]] = (catCounts[d[2]] || 0) + 1;
+
+const filterContainer = document.getElementById("category-filters");
+for (const [key, { label, color }] of Object.entries(CATEGORIES)) {
+  if (key === "root") continue;
+  const btn = document.createElement("button");
+  btn.className = "filter-btn active";
+  btn.dataset.cat = key;
+  btn.innerHTML = `<span class="dot" style="background:${color}"></span>${label}<span class="count">${catCounts[key] ?? 0}</span>`;
+  btn.addEventListener("click", () => {
+    if (activeCategories.has(key)) {
+      activeCategories.delete(key);
+      btn.classList.remove("active");
+    } else {
+      activeCategories.add(key);
+      btn.classList.add("active");
+    }
+    render();
+  });
+  filterContainer.appendChild(btn);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DEP TYPE TOGGLES
+// ═══════════════════════════════════════════════════════════════════════════
+
+document.querySelectorAll(".type-btn[data-type]").forEach(btn => {
+  const t = btn.dataset.type;
+  if (t === "all") {
+    btn.addEventListener("click", () => {
+      const allOn = activeDepTypes.size === 3;
+      activeDepTypes = allOn ? new Set() : new Set(["prod", "dev", "peer"]);
+      document.querySelectorAll(".type-btn[data-type]:not([data-type=all])").forEach(b => {
+        b.classList.toggle("active", !allOn);
+      });
+      render();
+    });
+  } else {
+    btn.addEventListener("click", () => {
+      if (activeDepTypes.has(t)) activeDepTypes.delete(t);
+      else activeDepTypes.add(t);
+      btn.classList.toggle("active");
+      render();
+    });
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SEARCH
+// ═══════════════════════════════════════════════════════════════════════════
+
+document.getElementById("search").addEventListener("input", e => {
+  searchQuery = e.target.value.trim().toLowerCase();
+
+  if (searchQuery) {
+    nodeSel?.classed("dimmed",      d => !isVisible(d));
+    nodeSel?.classed("highlighted", d => isVisible(d) && d.category !== "root");
+  } else {
+    nodeSel?.classed("dimmed", false);
+    nodeSel?.classed("highlighted", false);
+  }
+
+  // Re-render to show/hide nodes
+  render();
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// STATS
+// ═══════════════════════════════════════════════════════════════════════════
+
+function updateStats(visNodes) {
+  const pkg = visNodes.filter(d => d.category !== "root");
+  document.getElementById("totalBadge").textContent = `${pkg.length} packages`;
+  document.getElementById("st-total").textContent = pkg.length;
+  document.getElementById("st-prod").textContent  = pkg.filter(d => d.depType === "prod" && d.pkg === "root").length;
+  document.getElementById("st-dev").textContent   = pkg.filter(d => d.depType === "dev").length;
+  document.getElementById("st-peer").textContent  = pkg.filter(d => d.depType === "peer").length;
+  document.getElementById("st-ui").textContent    = pkg.filter(d => d.pkg === "ui").length;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ZOOM CONTROLS
+// ═══════════════════════════════════════════════════════════════════════════
+
+document.getElementById("zoomIn").addEventListener("click",    () => svg.transition().duration(300).call(zoom.scaleBy, 1.4));
+document.getElementById("zoomOut").addEventListener("click",   () => svg.transition().duration(300).call(zoom.scaleBy, 0.7));
+document.getElementById("zoomReset").addEventListener("click", () => {
+  svg.transition().duration(500).call(zoom.transform, d3.zoomIdentity);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LEGEND
+// ═══════════════════════════════════════════════════════════════════════════
+
+const legend = document.getElementById("legend");
+for (const [, { label, color }] of Object.entries(CATEGORIES)) {
+  if (label === "Root") continue;
+  legend.innerHTML += `<div class="leg-item"><div class="leg-dot" style="background:${color}"></div><span>${label}</span></div>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Center simulation
+function centerSimulation() {
+  updateDimensions();
+  sim.force("center", d3.forceCenter(width / 2, height / 2));
+  svg.call(zoom.transform, d3.zoomIdentity.translate(width / 2, height / 2));
+}
+
+window.addEventListener("resize", () => { centerSimulation(); });
+
+centerSimulation();
+render();
+</script>
+</body>
+</html>
